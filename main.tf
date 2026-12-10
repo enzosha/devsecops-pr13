@@ -58,8 +58,30 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "docs" {
   }
 }
 
+resource "aws_s3_bucket_server_side_encryption_configuration" "docs_replica" {
+  provider = aws.replica
+  bucket   = aws_s3_bucket.docs_replica.id
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm     = "aws:kms"
+      kms_master_key_id = aws_kms_key.main.arn
+    }
+  }
+}
+
 resource "aws_s3_bucket_public_access_block" "docs" {
   bucket = aws_s3_bucket.docs.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_public_access_block" "docs_replica" {
+  provider = aws.replica
+  bucket   = aws_s3_bucket.docs_replica.id
 
   block_public_acls       = true
   block_public_policy     = true
@@ -83,6 +105,37 @@ resource "aws_s3_bucket_lifecycle_configuration" "docs" {
       days_after_initiation = 7
     }
   }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "docs_replica" {
+  provider = aws.replica
+  bucket   = aws_s3_bucket.docs_replica.id
+
+  rule {
+    id     = "archive-replica-objects"
+    status = "Enabled"
+
+    transition {
+      days          = 30
+      storage_class = "STANDARD_IA"
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}
+
+resource "aws_s3_bucket_logging" "docs_replica" {
+  provider      = aws.replica
+  bucket        = aws_s3_bucket.docs_replica.id
+  target_bucket = aws_s3_bucket.docs_replica.id
+  target_prefix = "logs/"
+}
+
+resource "aws_s3_bucket_notification" "docs_replica" {
+  provider = aws.replica
+  bucket   = aws_s3_bucket.docs_replica.id
 }
 
 resource "aws_iam_role" "replication" {
