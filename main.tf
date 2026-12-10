@@ -6,14 +6,42 @@ resource "aws_kms_key" "main" {
   description             = "KMS key for S3 and RDS encryption"
   enable_key_rotation     = true
   deletion_window_in_days = 7
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "EnableIAMUserPermissions"
+        Effect = "Allow"
+        Principal = {
+          AWS = "arn:aws:iam::123456789012:root"
+        }
+        Action   = "kms:*"
+        Resource = "*"
+      }
+    ]
+  })
 }
 
 resource "aws_s3_bucket" "docs" {
   bucket = "college-docs-prod"
 }
 
+resource "aws_s3_bucket" "docs_replica" {
+  provider = aws.replica
+  bucket   = "college-docs-prod-replica"
+}
+
 resource "aws_s3_bucket_versioning" "docs" {
   bucket = aws_s3_bucket.docs.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_versioning" "docs_replica" {
+  provider = aws.replica
+  bucket   = aws_s3_bucket.docs_replica.id
   versioning_configuration {
     status = "Enabled"
   }
@@ -48,6 +76,39 @@ resource "aws_s3_bucket_lifecycle_configuration" "docs" {
 
     transition {
       days          = 30
+      storage_class = "STANDARD_IA"
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}
+
+resource "aws_iam_role" "replication" {
+  name = "s3-replication-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Action    = "sts:AssumeRole"
+      Effect    = "Allow"
+      Principal = { Service = "s3.amazonaws.com" }
+    }]
+  })
+}
+
+resource "aws_s3_bucket_replication_configuration" "docs" {
+  depends_on = [aws_s3_bucket_versioning.docs]
+  role       = aws_iam_role.replication.arn
+  bucket     = aws_s3_bucket.docs.id
+
+  rule {
+    id     = "replicate-all"
+    status = "Enabled"
+
+    destination {
+      bucket        = aws_s3_bucket.docs_replica.arn
       storage_class = "STANDARD_IA"
     }
   }
